@@ -127,7 +127,9 @@ describe("lib/semsApi SemsApi", () => {
             }),
         );
         // first data call: session expired
-        fetchStub.onCall(1).resolves(jsonResponse(200, { code: 100002, msg: "Authorization expired, please re-login" }));
+        fetchStub
+            .onCall(1)
+            .resolves(jsonResponse(200, { code: 100002, msg: "Authorization expired, please re-login" }));
         // re-login
         fetchStub.onCall(2).resolves(
             jsonResponse(200, {
@@ -138,9 +140,15 @@ describe("lib/semsApi SemsApi", () => {
             }),
         );
         // retried data call succeeds
-        fetchStub.onCall(3).resolves(
-            jsonResponse(200, { code: 0, msg: "success", data: [{ powerStationId: "id-1", stationName: "Anlage 1" }] }),
-        );
+        fetchStub
+            .onCall(3)
+            .resolves(
+                jsonResponse(200, {
+                    code: 0,
+                    msg: "success",
+                    data: [{ powerStationId: "id-1", stationName: "Anlage 1" }],
+                }),
+            );
 
         const api = newApi();
         await api.login();
@@ -247,19 +255,28 @@ describe("lib/semsApi SemsApi", () => {
             }),
         );
 
+        fetchStub.onCall(5).resolves(
+            jsonResponse(200, {
+                code: "00000",
+                description: "成功",
+                data: [{ code: "telecounting_lifetime", factors: [{ code: "proPvStatsTotal", data: "456.7" }] }],
+            }),
+        );
+
         const api = newApi();
         await api.login();
         const detail = await api.getMonitorDetail("station-1");
 
-        // Only 5 calls total: login + basic/info + device list + telemetry +
-        // telecounting - no classic /v3//v2//v1 PowerStation probing at all.
-        expect(fetchStub.callCount).to.equal(5);
+        // Only 6 calls total: login + basic/info + device list + telemetry +
+        // two telecounting requests - no classic /v3//v2//v1 PowerStation probing at all.
+        expect(fetchStub.callCount).to.equal(6);
         expect(fetchStub.getCall(1).args[0]).to.include("/sems-plant/api/portal/stations/basic/info");
 
         expect(detail.info.stationname).to.equal("Test Station");
         expect(detail.info.capacity).to.equal(12.18);
         expect(detail.kpi.pac).to.equal(2500);
         expect(detail.kpi.power).to.equal(12.3);
+        expect(detail.kpi.total_power).to.equal(456.7);
         expect(detail.inverter).to.have.lengthOf(1);
         expect(detail.inverter[0].sn).to.equal("SN123");
         expect(detail.inverter[0].pac).to.equal(2500);
@@ -288,9 +305,15 @@ describe("lib/semsApi SemsApi", () => {
             }),
         );
         // First basic/info call: stale session, rejected.
-        fetchStub.onCall(1).resolves(
-            jsonResponse(200, { code: "C0602", description: "账号登录异常", translationCode: "account_login_abnormal" }),
-        );
+        fetchStub
+            .onCall(1)
+            .resolves(
+                jsonResponse(200, {
+                    code: "C0602",
+                    description: "账号登录异常",
+                    translationCode: "account_login_abnormal",
+                }),
+            );
         // Automatic re-login...
         fetchStub.onCall(2).resolves(
             jsonResponse(200, {
@@ -301,9 +324,9 @@ describe("lib/semsApi SemsApi", () => {
             }),
         );
         // ...then the SAME basic/info call retried with the fresh session succeeds.
-        fetchStub.onCall(3).resolves(
-            jsonResponse(200, { code: "00000", description: "成功", data: { name: "Recovered Station" } }),
-        );
+        fetchStub
+            .onCall(3)
+            .resolves(jsonResponse(200, { code: "00000", description: "成功", data: { name: "Recovered Station" } }));
         // Device list: empty, so no further per-device calls are made.
         fetchStub.onCall(4).resolves(jsonResponse(200, { code: "00000", description: "成功", data: { total: 0 } }));
 
@@ -390,9 +413,15 @@ describe("lib/semsApi SemsApi", () => {
                 },
             }),
         );
-        fetchStub.onCall(3).resolves(
-            jsonResponse(200, { code: "00000", description: "成功", data: [{ code: "ac", factors: [{ code: "pAc", data: "0.481" }] }] }),
-        );
+        fetchStub
+            .onCall(3)
+            .resolves(
+                jsonResponse(200, {
+                    code: "00000",
+                    description: "成功",
+                    data: [{ code: "ac", factors: [{ code: "pAc", data: "0.481" }] }],
+                }),
+            );
         fetchStub.onCall(4).resolves(
             jsonResponse(200, {
                 code: "00000",
@@ -400,8 +429,15 @@ describe("lib/semsApi SemsApi", () => {
                 data: [{ code: "telecounting_today", factors: [{ code: "proPvStatsToday", data: "34.9" }] }],
             }),
         );
-        // relatedDevices() - one attached BAT_SYS device, matching real captured traffic exactly.
         fetchStub.onCall(5).resolves(
+            jsonResponse(200, {
+                code: "00000",
+                description: "成功",
+                data: [{ code: "telecounting_lifetime", factors: [{ code: "proPvStatsTotal", data: "456.7" }] }],
+            }),
+        );
+        // relatedDevices() - one attached BAT_SYS device, matching real captured traffic exactly.
+        fetchStub.onCall(6).resolves(
             jsonResponse(200, {
                 code: "00000",
                 description: "成功",
@@ -409,7 +445,7 @@ describe("lib/semsApi SemsApi", () => {
             }),
         );
         // BAT_SYS telemetry() - real field names/units confirmed from captured browser traffic.
-        fetchStub.onCall(6).resolves(
+        fetchStub.onCall(7).resolves(
             jsonResponse(200, {
                 code: "00000",
                 description: "成功",
@@ -440,10 +476,10 @@ describe("lib/semsApi SemsApi", () => {
         await api.login();
         const detail = await api.getMonitorDetail("station-1");
 
-        expect(fetchStub.callCount).to.equal(7);
-        expect(fetchStub.getCall(5).args[0]).to.include("/relatedDevices");
-        expect(fetchStub.getCall(6).args[0]).to.include("VD200100198000ETU229W3397");
-        expect(fetchStub.getCall(6).args[0]).to.include("/telemetry");
+        expect(fetchStub.callCount).to.equal(8);
+        expect(fetchStub.getCall(6).args[0]).to.include("/relatedDevices");
+        expect(fetchStub.getCall(7).args[0]).to.include("VD200100198000ETU229W3397");
+        expect(fetchStub.getCall(7).args[0]).to.include("/telemetry");
 
         expect(detail.inverter[0].battery).to.deep.equal({
             soc: 90,
@@ -465,9 +501,11 @@ describe("lib/semsApi SemsApi", () => {
                 data: { uid: "u1", token: "t1", timestamp: 1 },
             }),
         );
-        fetchStub.onCall(1).resolves(
-            jsonResponse(200, { code: "00000", description: "成功", data: { name: "Test Station", status: "1" } }),
-        );
+        fetchStub
+            .onCall(1)
+            .resolves(
+                jsonResponse(200, { code: "00000", description: "成功", data: { name: "Test Station", status: "1" } }),
+            );
         fetchStub.onCall(2).resolves(
             jsonResponse(200, {
                 code: "00000",
@@ -492,13 +530,15 @@ describe("lib/semsApi SemsApi", () => {
         fetchStub.onCall(3).resolves(jsonResponse(200, { code: "00000", description: "成功", data: [] }));
         fetchStub.onCall(4).resolves(jsonResponse(200, { code: "00000", description: "成功", data: [] }));
 
+        fetchStub.onCall(5).resolves(jsonResponse(200, { code: "00000", description: "成功", data: [] }));
+
         const api = newApi(); // enableBattery not set -> defaults to false
         await api.login();
         const detail = await api.getMonitorDetail("station-1");
 
-        // Exactly 5 calls (login + basic/info + device list + telemetry + telecounting) - no
+        // Exactly 6 calls (login + basic/info + device list + telemetry + 2x telecounting) - no
         // relatedDevices/battery-telemetry calls at all when the feature is off.
-        expect(fetchStub.callCount).to.equal(5);
+        expect(fetchStub.callCount).to.equal(6);
         expect(detail.inverter[0].battery).to.equal(undefined);
     });
 });
@@ -527,11 +567,12 @@ describe("SemsApi gateway counters", () => {
                 },
             ],
         });
-    const counters = (today, total) =>
-        ok([
-            { code: "telecounting_today", factors: today === undefined ? [] : [{ code: "proPvStatsToday", data: today }] },
-            { code: "telecounting_lifetime", factors: [{ code: "proPvStatsTotal", data: total }] },
-        ]);
+    // the gateway answers one group per request
+    const counters = (group, today, total) => {
+        const value = group === "telecounting_today" ? today : total;
+        const code = group === "telecounting_today" ? "proPvStatsToday" : "proPvStatsTotal";
+        return ok([{ code: group, factors: value === undefined ? [] : [{ code, data: value }] }]);
+    };
 
     // answers by URL, so the tests do not depend on the order of the calls
     function server(answers) {
@@ -548,7 +589,7 @@ describe("SemsApi gateway counters", () => {
                 return answers.devices;
             }
             const match = /equipments\/(\w+)\/(telemetry|telecounting)/.exec(url);
-            return answers[match[2]](match[1]);
+            return answers[match[2]](match[1], new URL(url).searchParams.get("groups"));
         });
         return calls;
     }
@@ -557,7 +598,11 @@ describe("SemsApi gateway counters", () => {
 
     function create() {
         logs = [];
-        return new SemsApi({ account: "a@example.com", password: "secret", log: (level, message) => logs.push({ level, message }) });
+        return new SemsApi({
+            account: "a@example.com",
+            password: "secret",
+            log: (level, message) => logs.push({ level, message }),
+        });
     }
 
     beforeEach(() => {
@@ -565,19 +610,23 @@ describe("SemsApi gateway counters", () => {
     });
     afterEach(() => sinon.restore());
 
-    it("asks for the counter groups and delivers today and total", async () => {
+    it("asks for every counter group on its own and delivers today and total", async () => {
         const calls = server({
             devices: devices("SN1", "SN2"),
             telemetry: () => ok([{ code: "ac", factors: [{ code: "pAc", data: "1.5" }] }]),
-            telecounting: sn => (sn === "SN1" ? counters("19.6", "366.3") : counters("8.2", "5992.2")),
+            telecounting: (sn, group) =>
+                sn === "SN1" ? counters(group, "19.6", "366.3") : counters(group, "8.2", "5992.2"),
         });
         const api = create();
         await api.login();
         const detail = await api.getMonitorDetail("station-1");
 
-        const url = new URL(calls.find(call => call.includes("telecounting")));
-        expect(url.searchParams.getAll("groups")).to.deep.equal(["telecounting_today", "telecounting_lifetime"]);
-        expect(url.searchParams.get("pwId")).to.equal("station-1");
+        const urls = calls.filter(call => call.includes("SN1/telecounting")).map(call => new URL(call));
+        expect(urls.map(url => url.searchParams.getAll("groups"))).to.deep.equal([
+            ["telecounting_today"],
+            ["telecounting_lifetime"],
+        ]);
+        expect(urls[0].searchParams.get("pwId")).to.equal("station-1");
         expect(detail.kpi.power).to.equal(27.8);
         expect(detail.kpi.total_power).to.equal(6358.5);
         expect(detail.inverter[1].eday).to.equal(8.2);
@@ -588,7 +637,8 @@ describe("SemsApi gateway counters", () => {
         server({
             devices: devices("SN1", "SN2"),
             telemetry: () => ok([]),
-            telecounting: sn => (sn === "SN1" ? counters("19.6", "366.3") : counters(undefined, "5992.2")),
+            telecounting: (sn, group) =>
+                sn === "SN1" ? counters(group, "19.6", "366.3") : counters(group, undefined, "5992.2"),
         });
         const api = create();
         await api.login();
@@ -599,21 +649,29 @@ describe("SemsApi gateway counters", () => {
     });
 
     it("does not log in again for a rejected request and warns once", async () => {
-        const calls = server({ devices: devices("SN1"), telemetry: () => ok([]), telecounting: () => rejected("A0400") });
+        const calls = server({
+            devices: devices("SN1"),
+            telemetry: () => ok([]),
+            telecounting: () => rejected("A0400"),
+        });
         const api = create();
         await api.login();
         const first = await api.getMonitorDetail("station-1");
         await api.getMonitorDetail("station-1");
 
         expect(logins(calls)).to.equal(1);
-        expect(calls.filter(call => call.includes("telecounting"))).to.have.lengthOf(2);
+        expect(calls.filter(call => call.includes("telecounting"))).to.have.lengthOf(4);
         expect(first.kpi.power).to.equal(undefined);
         expect(first.warnings[0]).to.include("A0400");
-        expect(logs.filter(entry => entry.level === "warn")).to.have.lengthOf(1);
+        expect(logs.filter(entry => entry.level === "warn")).to.have.lengthOf(2);
     });
 
     it("tries a new login only once for an unknown error that stays", async () => {
-        const calls = server({ devices: devices("SN1"), telemetry: () => ok([]), telecounting: () => rejected("C0602") });
+        const calls = server({
+            devices: devices("SN1"),
+            telemetry: () => ok([]),
+            telecounting: () => rejected("C0602"),
+        });
         const api = create();
         await api.login();
         for (let i = 0; i < 5; i++) {
@@ -628,7 +686,7 @@ describe("SemsApi gateway counters", () => {
         server({
             devices: devices("SN1"),
             telemetry: () => ok([]),
-            telecounting: () => (broken ? rejected("A0400") : counters("1", "2")),
+            telecounting: (sn, group) => (broken ? rejected("A0400") : counters(group, "1", "2")),
         });
         const api = create();
         await api.login();

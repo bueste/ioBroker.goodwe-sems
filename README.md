@@ -158,7 +158,7 @@ Pull requests are welcome, especially to add further fields delivered by the por
 -->
 
 ### **WORK IN PROGRESS**
-- Fix: today's and total generation were missing since GoodWe requires the wanted counter groups in the telecounting request
+- Fix: today's and total generation were missing since GoodWe requires the wanted counter group in the telecounting request (one request per group)
 - Fix: a request GoodWe rejects no longer triggers a new login on every poll
 - Fix: missing counters are no longer reported as 0, station totals are only written if every inverter delivers its value
 - Failing device requests are logged as warning once and shown in info.lastError
