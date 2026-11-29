@@ -156,6 +156,13 @@ Pull requests are welcome, especially to add further fields delivered by the por
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+
+### **WORK IN PROGRESS**
+- Rate limiting of the gateway is recognised: the poll backs off and info.rateLimited is set
+- At most one new login per poll, a failing login aborts the poll instead of being repeated for every device
+- A failing device list fails the poll instead of being reported as success
+- The station power is no longer written as a partial sum if the data of an inverter could not be read; an inverter that is off counts as 0
+- Failing battery requests are shown as warning
 ### 1.0.12 (2026-11-29)
 - Fix: today's and total generation were missing since GoodWe requires the wanted counter group in the telecounting request (one request per group)
 - Fix: a request GoodWe rejects no longer triggers a new login on every poll

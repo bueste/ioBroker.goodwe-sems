@@ -140,15 +140,13 @@ describe("lib/semsApi SemsApi", () => {
             }),
         );
         // retried data call succeeds
-        fetchStub
-            .onCall(3)
-            .resolves(
-                jsonResponse(200, {
-                    code: 0,
-                    msg: "success",
-                    data: [{ powerStationId: "id-1", stationName: "Anlage 1" }],
-                }),
-            );
+        fetchStub.onCall(3).resolves(
+            jsonResponse(200, {
+                code: 0,
+                msg: "success",
+                data: [{ powerStationId: "id-1", stationName: "Anlage 1" }],
+            }),
+        );
 
         const api = newApi();
         await api.login();
@@ -305,15 +303,13 @@ describe("lib/semsApi SemsApi", () => {
             }),
         );
         // First basic/info call: stale session, rejected.
-        fetchStub
-            .onCall(1)
-            .resolves(
-                jsonResponse(200, {
-                    code: "C0602",
-                    description: "账号登录异常",
-                    translationCode: "account_login_abnormal",
-                }),
-            );
+        fetchStub.onCall(1).resolves(
+            jsonResponse(200, {
+                code: "C0602",
+                description: "账号登录异常",
+                translationCode: "account_login_abnormal",
+            }),
+        );
         // Automatic re-login...
         fetchStub.onCall(2).resolves(
             jsonResponse(200, {
@@ -413,15 +409,13 @@ describe("lib/semsApi SemsApi", () => {
                 },
             }),
         );
-        fetchStub
-            .onCall(3)
-            .resolves(
-                jsonResponse(200, {
-                    code: "00000",
-                    description: "成功",
-                    data: [{ code: "ac", factors: [{ code: "pAc", data: "0.481" }] }],
-                }),
-            );
+        fetchStub.onCall(3).resolves(
+            jsonResponse(200, {
+                code: "00000",
+                description: "成功",
+                data: [{ code: "ac", factors: [{ code: "pAc", data: "0.481" }] }],
+            }),
+        );
         fetchStub.onCall(4).resolves(
             jsonResponse(200, {
                 code: "00000",
@@ -696,5 +690,122 @@ describe("SemsApi gateway counters", () => {
 
         expect(detail.warnings).to.deep.equal([]);
         expect(logs.some(entry => entry.level === "info" && entry.message.includes("works again"))).to.equal(true);
+    });
+});
+
+describe("SemsApi robustness", () => {
+    let fetchStub;
+
+    const ok = data => jsonResponse(200, { code: "00000", description: "ok", data });
+    const rejected = code => jsonResponse(200, { code, description: "rejected" });
+    const loginOk = () =>
+        jsonResponse(200, {
+            code: 0,
+            msg: "success",
+            api: "https://eu-gateway.semsportal.com/sems",
+            data: { uid: "u", token: "t", timestamp: 1 },
+        });
+    const twoInverters = () =>
+        ok({
+            deviceDetailList: [
+                {
+                    deviceType: "INVERTER",
+                    statusDetailList: [{ detailMap: { SN1: { sn: "SN1" }, SN2: { sn: "SN2" } } }],
+                },
+            ],
+        });
+
+    // answers by URL; "logins" is called for every login request
+    function server({ login = loginOk, basic, devices = twoInverters, equipment = () => ok([]) }) {
+        const calls = [];
+        fetchStub.callsFake(async url => {
+            calls.push(String(url));
+            if (/cross-login|CrossLogin/i.test(url)) {
+                return login(calls.filter(call => /cross-login|CrossLogin/i.test(call)).length);
+            }
+            if (url.includes("basic/info")) {
+                return basic ? basic() : ok({ name: "Station" });
+            }
+            if (url.includes("all-status")) {
+                return devices();
+            }
+            return equipment(String(url));
+        });
+        return calls;
+    }
+    const logins = calls => calls.filter(url => /cross-login|CrossLogin/i.test(url)).length;
+
+    async function poll() {
+        const api = new SemsApi({ account: "a@example.com", password: "secret", log: () => {} });
+        await api.login();
+        return api.getMonitorDetail("station-1");
+    }
+    const failure = promise =>
+        promise.then(
+            () => null,
+            error => error,
+        );
+
+    beforeEach(() => {
+        fetchStub = sinon.stub(global, "fetch");
+    });
+    afterEach(() => sinon.restore());
+
+    for (const code of ["GY0429", "A0501"]) {
+        it(`backs off on rate-limit code ${code} without logging in again`, async () => {
+            const calls = server({ basic: () => rejected(code) });
+            expect(await failure(poll())).to.be.instanceOf(SemsRateLimitError);
+            expect(logins(calls)).to.equal(1);
+        });
+
+        it(`aborts the poll if a device request is rate limited (${code})`, async () => {
+            const calls = server({ equipment: () => rejected(code) });
+            expect(await failure(poll())).to.be.instanceOf(SemsRateLimitError);
+            expect(logins(calls)).to.equal(1);
+            expect(calls.filter(url => url.includes("equipments"))).to.have.lengthOf(1);
+        });
+    }
+
+    it("aborts the poll if the new login fails instead of repeating it for every device", async () => {
+        const calls = server({
+            login: n => (n === 1 ? loginOk() : rejected("C0602")),
+            equipment: () => rejected("C0602"),
+        });
+        expect(await failure(poll())).to.be.instanceOf(SemsAuthError);
+        // the first login, then one attempt with both login variants
+        expect(logins(calls)).to.be.at.most(3);
+        expect(calls.filter(url => url.includes("equipments"))).to.have.lengthOf(1);
+    });
+
+    it("logs in again at most once per poll", async () => {
+        const calls = server({ equipment: () => rejected("C0001") });
+        const detail = await poll();
+        expect(logins(calls)).to.equal(2);
+        expect(detail.warnings.length).to.be.greaterThan(0);
+    });
+
+    it("fails the poll if the device list is unavailable", async () => {
+        server({ devices: () => rejected("A0400") });
+        expect(await failure(poll())).to.be.instanceOf(SemsProtocolError);
+    });
+
+    it("does not report a partial station power", async () => {
+        server({
+            equipment: url =>
+                url.includes("SN2/telemetry")
+                    ? rejected("A0400")
+                    : ok([{ code: "ac", factors: [{ code: "pAc", data: "3.2" }] }]),
+        });
+        const detail = await poll();
+        expect(detail.kpi.pac).to.equal(undefined);
+        expect(detail.inverter[0].pac).to.equal(3200);
+        expect(detail.inverter[1].pac).to.equal(undefined);
+    });
+
+    it("counts an inverter that answers without power as 0", async () => {
+        server({});
+        const detail = await poll();
+        expect(detail.inverter.map(inv => inv.pac)).to.deep.equal([0, 0]);
+        expect(detail.kpi.pac).to.equal(0);
     });
 });
