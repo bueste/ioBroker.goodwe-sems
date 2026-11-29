@@ -245,7 +245,9 @@ class GoodweSems extends utils.Adapter {
 
             await this.setStateAsync("info.connection", true, true);
             await this.setStateAsync("info.lastSuccess", this.lastSuccessTs, true);
-            await this.setStateAsync("info.lastError", "", true);
+            // a poll can succeed while single device requests fail, show that instead of hiding it
+            const warnings = detail && Array.isArray(detail.warnings) ? detail.warnings.filter(Boolean) : [];
+            await this.setStateAsync("info.lastError", warnings.join("; "), true);
             await this.setStateAsync("info.consecutiveErrors", 0, true);
             await this.setStateAsync("info.rateLimited", false, true);
             await this.setStateAsync("info.activePollInterval", this.basePollIntervalSec, true);

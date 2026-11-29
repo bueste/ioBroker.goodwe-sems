@@ -502,3 +502,141 @@ describe("lib/semsApi SemsApi", () => {
         expect(detail.inverter[0].battery).to.equal(undefined);
     });
 });
+
+describe("SemsApi gateway counters", () => {
+    let fetchStub;
+    let logs;
+
+    const ok = data => jsonResponse(200, { code: "00000", description: "ok", data });
+    const rejected = code => jsonResponse(200, { code, description: "rejected" });
+    const login = () =>
+        jsonResponse(200, {
+            code: 0,
+            msg: "success",
+            api: "https://eu-gateway.semsportal.com/sems",
+            data: { uid: "u", token: "t", timestamp: 1 },
+        });
+    const devices = (...serials) =>
+        ok({
+            deviceDetailList: [
+                {
+                    deviceType: "INVERTER",
+                    statusDetailList: [
+                        { detailMap: Object.fromEntries(serials.map(sn => [sn, { sn, name: sn, status: 5 }])) },
+                    ],
+                },
+            ],
+        });
+    const counters = (today, total) =>
+        ok([
+            { code: "telecounting_today", factors: today === undefined ? [] : [{ code: "proPvStatsToday", data: today }] },
+            { code: "telecounting_lifetime", factors: [{ code: "proPvStatsTotal", data: total }] },
+        ]);
+
+    // answers by URL, so the tests do not depend on the order of the calls
+    function server(answers) {
+        const calls = [];
+        fetchStub.callsFake(async url => {
+            calls.push(String(url));
+            if (/cross-login|CrossLogin/i.test(url)) {
+                return login();
+            }
+            if (url.includes("basic/info")) {
+                return ok({ name: "Station" });
+            }
+            if (url.includes("all-status")) {
+                return answers.devices;
+            }
+            const match = /equipments\/(\w+)\/(telemetry|telecounting)/.exec(url);
+            return answers[match[2]](match[1]);
+        });
+        return calls;
+    }
+
+    const logins = calls => calls.filter(url => /cross-login|CrossLogin/i.test(url)).length;
+
+    function create() {
+        logs = [];
+        return new SemsApi({ account: "a@example.com", password: "secret", log: (level, message) => logs.push({ level, message }) });
+    }
+
+    beforeEach(() => {
+        fetchStub = sinon.stub(global, "fetch");
+    });
+    afterEach(() => sinon.restore());
+
+    it("asks for the counter groups and delivers today and total", async () => {
+        const calls = server({
+            devices: devices("SN1", "SN2"),
+            telemetry: () => ok([{ code: "ac", factors: [{ code: "pAc", data: "1.5" }] }]),
+            telecounting: sn => (sn === "SN1" ? counters("19.6", "366.3") : counters("8.2", "5992.2")),
+        });
+        const api = create();
+        await api.login();
+        const detail = await api.getMonitorDetail("station-1");
+
+        const url = new URL(calls.find(call => call.includes("telecounting")));
+        expect(url.searchParams.getAll("groups")).to.deep.equal(["telecounting_today", "telecounting_lifetime"]);
+        expect(url.searchParams.get("pwId")).to.equal("station-1");
+        expect(detail.kpi.power).to.equal(27.8);
+        expect(detail.kpi.total_power).to.equal(6358.5);
+        expect(detail.inverter[1].eday).to.equal(8.2);
+        expect(detail.warnings).to.deep.equal([]);
+    });
+
+    it("reports no total instead of 0 or a partial sum", async () => {
+        server({
+            devices: devices("SN1", "SN2"),
+            telemetry: () => ok([]),
+            telecounting: sn => (sn === "SN1" ? counters("19.6", "366.3") : counters(undefined, "5992.2")),
+        });
+        const api = create();
+        await api.login();
+        const detail = await api.getMonitorDetail("station-1");
+
+        expect(detail.kpi.power).to.equal(undefined);
+        expect(detail.kpi.total_power).to.equal(6358.5);
+    });
+
+    it("does not log in again for a rejected request and warns once", async () => {
+        const calls = server({ devices: devices("SN1"), telemetry: () => ok([]), telecounting: () => rejected("A0400") });
+        const api = create();
+        await api.login();
+        const first = await api.getMonitorDetail("station-1");
+        await api.getMonitorDetail("station-1");
+
+        expect(logins(calls)).to.equal(1);
+        expect(calls.filter(call => call.includes("telecounting"))).to.have.lengthOf(2);
+        expect(first.kpi.power).to.equal(undefined);
+        expect(first.warnings[0]).to.include("A0400");
+        expect(logs.filter(entry => entry.level === "warn")).to.have.lengthOf(1);
+    });
+
+    it("tries a new login only once for an unknown error that stays", async () => {
+        const calls = server({ devices: devices("SN1"), telemetry: () => ok([]), telecounting: () => rejected("C0602") });
+        const api = create();
+        await api.login();
+        for (let i = 0; i < 5; i++) {
+            await api.getMonitorDetail("station-1");
+        }
+        // the first login and the single retry
+        expect(logins(calls)).to.equal(2);
+    });
+
+    it("logs the recovery of a failing request", async () => {
+        let broken = true;
+        server({
+            devices: devices("SN1"),
+            telemetry: () => ok([]),
+            telecounting: () => (broken ? rejected("A0400") : counters("1", "2")),
+        });
+        const api = create();
+        await api.login();
+        await api.getMonitorDetail("station-1");
+        broken = false;
+        const detail = await api.getMonitorDetail("station-1");
+
+        expect(detail.warnings).to.deep.equal([]);
+        expect(logs.some(entry => entry.level === "info" && entry.message.includes("works again"))).to.equal(true);
+    });
+});
