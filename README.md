@@ -183,6 +183,8 @@ Pull requests are welcome, especially to add further fields delivered by the por
 
 Older changelog entries can be found in [CHANGELOG_OLD.md](CHANGELOG_OLD.md).
 
+[Older changelogs can be found there](CHANGELOG_OLD.md)
+
 ## License
 
 MIT License
