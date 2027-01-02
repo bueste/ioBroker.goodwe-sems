@@ -9,6 +9,7 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+      timezone: 'Europe/Berlin'
     open-pull-requests-limit: 15
     cooldown:
       default-days: 7
@@ -22,4 +23,5 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+      timezone: 'Europe/Berlin'
     open-pull-requests-limit: 15
